@@ -55,7 +55,6 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 
 #region NoteManagement
 builder.Services.AddDependencyInjectionContainerForNoteApp(connectionString, Azunt.Models.Enums.RepositoryMode.EfCore);
-builder.Services.AddTransient<NoteDbContextFactory>();
 builder.Services.AddScoped<INoteStorageService, NoOpNoteStorageService>();
 #endregion
 

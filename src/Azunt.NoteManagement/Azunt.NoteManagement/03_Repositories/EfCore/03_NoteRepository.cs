@@ -1,4 +1,4 @@
-﻿using Azunt.Models.Common;
+using Azunt.Models.Common;
 using Azunt.NoteManagement;
 using Azunt.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -46,6 +46,7 @@ public class NoteRepository : INoteRepository
         await using var context = CreateContext();
         model.Created = DateTime.UtcNow;
         model.IsDeleted = false;
+        model.Active ??= true;
         context.Notes.Add(model);
         await context.SaveChangesAsync();
         return model;
@@ -56,6 +57,7 @@ public class NoteRepository : INoteRepository
         await using var context = CreateContext();
         model.Created = DateTime.UtcNow;
         model.IsDeleted = false;
+        model.Active ??= true;
 
         // 현재 가장 높은 DisplayOrder 값 조회
         var maxDisplayOrder = await context.Notes
@@ -91,6 +93,7 @@ public class NoteRepository : INoteRepository
     public async Task<bool> UpdateAsync(Note model)
     {
         await using var context = CreateContext();
+        model.Active ??= true;
         context.Attach(model);
         context.Entry(model).State = EntityState.Modified;
         return await context.SaveChangesAsync() > 0;
@@ -125,6 +128,9 @@ public class NoteRepository : INoteRepository
         {
             query = query.Where(m => m.Name != null && m.Name.Contains(searchQuery));
         }
+
+        if (!string.IsNullOrWhiteSpace(category))
+            query = query.Where(m => m.Category == category);
 
         query = sortOrder switch
         {

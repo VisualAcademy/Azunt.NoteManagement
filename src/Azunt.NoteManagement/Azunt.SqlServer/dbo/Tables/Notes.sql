@@ -1,23 +1,93 @@
-﻿-- [0][0] 노트: Notes 
+-- Default Azunt.NoteManagement table (runtime TableName may be customized).
 CREATE TABLE [dbo].[Notes]
 (
-    [Id]           BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,               -- 고유 ID
-    [Active]       BIT NOT NULL DEFAULT(1),                                 -- 활성 상태
-    [IsDeleted]    BIT NOT NULL DEFAULT(0),                                 -- 소프트 삭제
-    [Created]      DATETIMEOFFSET(7) NOT NULL DEFAULT SYSDATETIMEOFFSET(),  -- 생성 일시
-    [CreatedBy]    NVARCHAR(255) NULL,                                      -- 생성자
-    [Name]         NVARCHAR(255) NULL,                                      -- 노트 이름
-    [DisplayOrder] INT NOT NULL DEFAULT(0),                                 -- 정렬 순서
-    [FileName]     NVARCHAR(255) NULL,                                      -- 저장된 파일명
-    [FileSize]     INT NULL,                                                -- 파일 크기 (bytes)
-    [DownCount]    INT NULL,                                                -- 다운로드 횟수
-    [ParentId]     BIGINT NULL,                                             -- 연관 부모 ID
-    [ParentKey]    NVARCHAR(255) NULL,                                      -- 연관 부모 키
-
-    -- 게시판 스레드 관련 필드
-    [Ref]          INT NULL DEFAULT 0,                                      -- 그룹 번호 (원글 기준)
-    [Step]         INT NULL DEFAULT 0,                                      -- 들여쓰기 단계
-    [RefOrder]     INT NULL DEFAULT 0,                                      -- 그룹 내 정렬 순서
-    [AnswerNum]    INT NULL DEFAULT 0,                                      -- 답변 개수
-    [ParentNum]    INT NULL DEFAULT 0                                       -- 부모 글 번호 (원글과 연결)
+    [Id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    [Active] BIT NOT NULL DEFAULT (1),
+    [ParentId] BIGINT NULL,
+    [ParentKey] NVARCHAR(255) NULL,
+    [CreatedBy] NVARCHAR(255) NULL,
+    [Created] DATETIMEOFFSET(7) NOT NULL DEFAULT (SYSDATETIMEOFFSET()),
+    [ModifiedBy] NVARCHAR(255) NULL,
+    [Modified] DATETIMEOFFSET(7) NULL,
+    [Name] NVARCHAR(255) NULL,
+    [PostDate] DATETIME NULL DEFAULT (GETDATE()),
+    [PostIp] NVARCHAR(20) NULL,
+    [Title] NVARCHAR(255) NULL,
+    [Content] NVARCHAR(MAX) NULL,
+    [Category] NVARCHAR(255) NULL DEFAULT (N'Free'),
+    [Email] NVARCHAR(255) NULL,
+    [Password] NVARCHAR(255) NULL,
+    [ReadCount] INT NULL DEFAULT (0),
+    [Encoding] NVARCHAR(20) NULL,
+    [Homepage] NVARCHAR(100) NULL,
+    [ModifyDate] DATETIME NULL,
+    [ModifyIp] NVARCHAR(15) NULL,
+    [CommentCount] INT NULL,
+    [IsPinned] BIT NULL,
+    [FileName] NVARCHAR(255) NULL,
+    [FileSize] INT NULL,
+    [DownCount] INT NULL DEFAULT (0),
+    [Ref] INT NULL DEFAULT (0),
+    [Step] INT NULL DEFAULT (0),
+    [RefOrder] INT NULL DEFAULT (0),
+    [AnswerNum] INT NULL DEFAULT (0),
+    [ParentNum] INT NULL DEFAULT (0),
+    [Status] NVARCHAR(255) NULL,
+    [TenantId] BIGINT NULL,
+    [TenantName] NVARCHAR(255) NULL,
+    [AppId] INT NULL,
+    [AppName] NVARCHAR(255) NULL,
+    [ModuleId] INT NULL,
+    [ModuleName] NVARCHAR(255) NULL,
+    [IsLocked] BIT NULL,
+    [Vote] INT NULL,
+    [Weather] TINYINT NULL,
+    [ReplyEmail] BIT NULL,
+    [Published] BIT NULL,
+    [BoardType] NVARCHAR(100) NULL,
+    [BoardName] NVARCHAR(255) NULL,
+    [NickName] NVARCHAR(255) NULL,
+    [IconName] NVARCHAR(100) NULL,
+    [Price] DECIMAL(18,2) NULL,
+    [Community] NVARCHAR(255) NULL,
+    [StartDate] DATETIMEOFFSET(7) NULL,
+    [EndDate] DATETIMEOFFSET(7) NULL,
+    [Video] NVARCHAR(1024) NULL,
+    [SecurityLevel] NVARCHAR(10) NULL,
+    [AvailableCustomerLevel] NVARCHAR(10) NULL,
+    [Num] INT NULL,
+    [UID] INT NULL,
+    [UserId] NVARCHAR(255) NULL,
+    [UserName] NVARCHAR(255) NULL,
+    [DivisionId] INT NULL,
+    [CategoryId] INT NULL,
+    [BoardId] INT NULL,
+    [ApplicationId] INT NULL,
+    [IsDeleted] BIT NOT NULL DEFAULT (0),
+    [DeletedBy] NVARCHAR(255) NULL,
+    [Deleted] DATETIMEOFFSET(7) NULL,
+    [ApprovalStatus] NVARCHAR(50) NULL,
+    [ApprovalBy] NVARCHAR(255) NULL,
+    [ApprovalDate] DATETIMEOFFSET(7) NULL,
+    [UserAgent] NVARCHAR(512) NULL,
+    [Referer] NVARCHAR(512) NULL,
+    [SessionId] NVARCHAR(255) NULL,
+    [DisplayOrder] INT NOT NULL DEFAULT (0),
+    [ViewRoles] NVARCHAR(255) NULL,
+    [Tags] NVARCHAR(255) NULL,
+    [LikeCount] INT NULL,
+    [DislikeCount] INT NULL,
+    [Rating] DECIMAL(3,2) NULL,
+    [Culture] NVARCHAR(10) NULL,
+    [IsSystem] BIT NULL,
+    [SearchKeywords] NVARCHAR(1024) NULL,
+    [SortKey] NVARCHAR(255) NULL,
+    [Version] INT NULL,
+    [HistoryGroupId] UNIQUEIDENTIFIER NULL,
+    [IsNotified] BIT NULL,
+    [IsSubscribed] BIT NULL,
+    [ExternalId] NVARCHAR(255) NULL,
+    [ExternalUrl] NVARCHAR(1024) NULL,
+    [SourceType] NVARCHAR(50) NULL,
+    [IsMobile] BIT NULL
 );

@@ -1,4 +1,4 @@
-﻿using Azunt.Models.Common;
+using Azunt.Models.Common;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using System.Data;
@@ -8,10 +8,15 @@ namespace Azunt.NoteManagement;
 public class NoteRepositoryAdoNet : INoteRepository
 {
     private readonly string _connectionString;
+    private readonly string _table;
     private readonly ILogger<NoteRepositoryAdoNet> _logger;
 
     public NoteRepositoryAdoNet(string connectionString, ILoggerFactory loggerFactory)
+        : this(connectionString, loggerFactory, new NoteManagementOptions()) { }
+
+    public NoteRepositoryAdoNet(string connectionString, ILoggerFactory loggerFactory, NoteManagementOptions options)
     {
+        _table = options.QualifiedTableName;
         _connectionString = connectionString;
         _logger = loggerFactory.CreateLogger<NoteRepositoryAdoNet>();
     }
@@ -22,23 +27,24 @@ public class NoteRepositoryAdoNet : INoteRepository
     {
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            INSERT INTO Notes (Active, Created, CreatedBy, Name, Category, IsDeleted)
-            OUTPUT INSERTED.Id
-            VALUES (@Active, @Created, @CreatedBy, @Name, @Category, 0)";
-        cmd.Parameters.AddWithValue("@Active", model.Active ?? true);
-        cmd.Parameters.AddWithValue("@Created", DateTimeOffset.UtcNow);
-        cmd.Parameters.AddWithValue("@CreatedBy", model.CreatedBy ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@Name", model.Name ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@Category", model.Category ?? (object)DBNull.Value);
+        cmd.CommandText = $@"
+            INSERT INTO {_table} (Active, Created, CreatedBy, Name, Category, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content, IsDeleted, DisplayOrder)
+            OUTPUT INSERTED.Id, INSERTED.DisplayOrder
+            SELECT @Active, @Created, @CreatedBy, @Name, @Category, @FileName, @FileSize, @DownCount, @ParentId, @ParentKey, @Title, @Content, 0, ISNULL(MAX(DisplayOrder), 0) + 1
+            FROM {_table} WHERE IsDeleted = 0";
+        model.Created = DateTimeOffset.UtcNow;
+        model.IsDeleted = false;
+        model.Active ??= true;
+        AddModelParameters(cmd, model);
 
         await conn.OpenAsync();
-        var result = await cmd.ExecuteScalarAsync();
-        if (result == null)
+        using var inserted = await cmd.ExecuteReaderAsync();
+        if (!await inserted.ReadAsync())
         {
             throw new InvalidOperationException("Failed to insert Note. No ID was returned.");
         }
-        model.Id = (long)result;
+        model.Id = inserted.GetInt64(0);
+        model.DisplayOrder = inserted.GetInt32(1);
         return model;
     }
 
@@ -47,21 +53,13 @@ public class NoteRepositoryAdoNet : INoteRepository
         var result = new List<Note>();
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, Active, Created, CreatedBy, Name, Category FROM Notes WHERE IsDeleted = 0 ORDER BY DisplayOrder";
+        cmd.CommandText = $"SELECT Id, Active, Created, CreatedBy, Name, Category, IsDeleted, DisplayOrder, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content FROM {_table} WHERE IsDeleted = 0 ORDER BY DisplayOrder";
 
         await conn.OpenAsync();
         using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            result.Add(new Note
-            {
-                Id = reader.GetInt64(0),
-                Active = reader.IsDBNull(1) ? (bool?)null : reader.GetBoolean(1),
-                Created = reader.GetDateTimeOffset(2),
-                CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
-                Name = reader.IsDBNull(4) ? null : reader.GetString(4),
-                Category = reader.IsDBNull(5) ? null : reader.GetString(5)
-            });
+            result.Add(ReadNote(reader));
         }
 
         return result;
@@ -71,22 +69,14 @@ public class NoteRepositoryAdoNet : INoteRepository
     {
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, Active, Created, CreatedBy, Name, Category FROM Notes WHERE Id = @Id AND IsDeleted = 0";
+        cmd.CommandText = $"SELECT Id, Active, Created, CreatedBy, Name, Category, IsDeleted, DisplayOrder, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content FROM {_table} WHERE Id = @Id AND IsDeleted = 0";
         cmd.Parameters.AddWithValue("@Id", id);
 
         await conn.OpenAsync();
         using var reader = await cmd.ExecuteReaderAsync();
         if (await reader.ReadAsync())
         {
-            return new Note
-            {
-                Id = reader.GetInt64(0),
-                Active = reader.IsDBNull(1) ? (bool?)null : reader.GetBoolean(1),
-                Created = reader.GetDateTimeOffset(2),
-                CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
-                Name = reader.IsDBNull(4) ? null : reader.GetString(4),
-                Category = reader.IsDBNull(5) ? null : reader.GetString(5)
-            };
+            return ReadNote(reader);
         }
 
         return new Note();
@@ -96,16 +86,24 @@ public class NoteRepositoryAdoNet : INoteRepository
     {
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            UPDATE Notes SET
+        cmd.CommandText = $@"
+            UPDATE {_table} SET
                 Active = @Active,
+                Created = @Created,
+                CreatedBy = @CreatedBy,
                 Name = @Name,
-                Category = @Category
+                Category = @Category,
+                DisplayOrder = @DisplayOrder,
+                FileName = @FileName,
+                FileSize = @FileSize,
+                DownCount = @DownCount,
+                ParentId = @ParentId,
+                ParentKey = @ParentKey,
+                Title = @Title,
+                Content = @Content
             WHERE Id = @Id AND IsDeleted = 0";
-        cmd.Parameters.AddWithValue("@Active", model.Active ?? true);
-        cmd.Parameters.AddWithValue("@Name", model.Name ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@Category", model.Category ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@Id", model.Id);
+        model.Active ??= true;
+        AddModelParameters(cmd, model);
 
         await conn.OpenAsync();
         return await cmd.ExecuteNonQueryAsync() > 0;
@@ -115,7 +113,7 @@ public class NoteRepositoryAdoNet : INoteRepository
     {
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Notes SET IsDeleted = 1 WHERE Id = @Id AND IsDeleted = 0";
+        cmd.CommandText = $"UPDATE {_table} SET IsDeleted = 1 WHERE Id = @Id AND IsDeleted = 0";
         cmd.Parameters.AddWithValue("@Id", id);
 
         await conn.OpenAsync();
@@ -159,9 +157,9 @@ public class NoteRepositoryAdoNet : INoteRepository
         };
 
         cmd.CommandText = $@"
-            SELECT COUNT(*) FROM Notes WHERE {where};
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Notes
+            SELECT COUNT(*) FROM {_table} WHERE {where};
+            SELECT Id, Active, Created, CreatedBy, Name, Category, IsDeleted, DisplayOrder, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content
+            FROM {_table}
             WHERE {where}
             {orderBy}
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;";
@@ -180,15 +178,7 @@ public class NoteRepositoryAdoNet : INoteRepository
         await reader.NextResultAsync();
         while (await reader.ReadAsync())
         {
-            items.Add(new Note
-            {
-                Id = reader.GetInt64(0),
-                Active = reader.IsDBNull(1) ? (bool?)null : reader.GetBoolean(1),
-                Created = reader.GetDateTimeOffset(2),
-                CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
-                Name = reader.IsDBNull(4) ? null : reader.GetString(4),
-                Category = reader.IsDBNull(5) ? null : reader.GetString(5)
-            });
+            items.Add(ReadNote(reader));
         }
 
         return new ArticleSet<Note, int>(items, totalCount);
@@ -200,7 +190,7 @@ public class NoteRepositoryAdoNet : INoteRepository
         await conn.OpenAsync();
 
         using var cmd1 = conn.CreateCommand();
-        cmd1.CommandText = "SELECT Id, DisplayOrder FROM Notes WHERE Id = @Id AND IsDeleted = 0";
+        cmd1.CommandText = $"SELECT Id, DisplayOrder FROM {_table} WHERE Id = @Id AND IsDeleted = 0";
         cmd1.Parameters.AddWithValue("@Id", id);
 
         using var reader1 = await cmd1.ExecuteReaderAsync();
@@ -211,9 +201,9 @@ public class NoteRepositoryAdoNet : INoteRepository
         await reader1.CloseAsync();
 
         using var cmd2 = conn.CreateCommand();
-        cmd2.CommandText = @"
+        cmd2.CommandText = $@"
         SELECT TOP 1 Id, DisplayOrder 
-        FROM Notes 
+        FROM {_table} 
         WHERE DisplayOrder < @CurrentOrder AND IsDeleted = 0 
         ORDER BY DisplayOrder DESC";
         cmd2.Parameters.AddWithValue("@CurrentOrder", currentOrder);
@@ -230,14 +220,14 @@ public class NoteRepositoryAdoNet : INoteRepository
         {
             using var cmdUpdate1 = conn.CreateCommand();
             cmdUpdate1.Transaction = tx;
-            cmdUpdate1.CommandText = "UPDATE Notes SET DisplayOrder = @NewOrder WHERE Id = @Id";
+            cmdUpdate1.CommandText = $"UPDATE {_table} SET DisplayOrder = @NewOrder WHERE Id = @Id";
             cmdUpdate1.Parameters.AddWithValue("@NewOrder", upperOrder);
             cmdUpdate1.Parameters.AddWithValue("@Id", currentId);
             await cmdUpdate1.ExecuteNonQueryAsync();
 
             using var cmdUpdate2 = conn.CreateCommand();
             cmdUpdate2.Transaction = tx;
-            cmdUpdate2.CommandText = "UPDATE Notes SET DisplayOrder = @NewOrder WHERE Id = @Id";
+            cmdUpdate2.CommandText = $"UPDATE {_table} SET DisplayOrder = @NewOrder WHERE Id = @Id";
             cmdUpdate2.Parameters.AddWithValue("@NewOrder", currentOrder);
             cmdUpdate2.Parameters.AddWithValue("@Id", upperId);
             await cmdUpdate2.ExecuteNonQueryAsync();
@@ -258,7 +248,7 @@ public class NoteRepositoryAdoNet : INoteRepository
         await conn.OpenAsync();
 
         using var cmd1 = conn.CreateCommand();
-        cmd1.CommandText = "SELECT Id, DisplayOrder FROM Notes WHERE Id = @Id AND IsDeleted = 0";
+        cmd1.CommandText = $"SELECT Id, DisplayOrder FROM {_table} WHERE Id = @Id AND IsDeleted = 0";
         cmd1.Parameters.AddWithValue("@Id", id);
 
         using var reader1 = await cmd1.ExecuteReaderAsync();
@@ -269,9 +259,9 @@ public class NoteRepositoryAdoNet : INoteRepository
         await reader1.CloseAsync();
 
         using var cmd2 = conn.CreateCommand();
-        cmd2.CommandText = @"
+        cmd2.CommandText = $@"
         SELECT TOP 1 Id, DisplayOrder 
-        FROM Notes 
+        FROM {_table} 
         WHERE DisplayOrder > @CurrentOrder AND IsDeleted = 0 
         ORDER BY DisplayOrder ASC";
         cmd2.Parameters.AddWithValue("@CurrentOrder", currentOrder);
@@ -288,14 +278,14 @@ public class NoteRepositoryAdoNet : INoteRepository
         {
             using var cmdUpdate1 = conn.CreateCommand();
             cmdUpdate1.Transaction = tx;
-            cmdUpdate1.CommandText = "UPDATE Notes SET DisplayOrder = @NewOrder WHERE Id = @Id";
+            cmdUpdate1.CommandText = $"UPDATE {_table} SET DisplayOrder = @NewOrder WHERE Id = @Id";
             cmdUpdate1.Parameters.AddWithValue("@NewOrder", lowerOrder);
             cmdUpdate1.Parameters.AddWithValue("@Id", currentId);
             await cmdUpdate1.ExecuteNonQueryAsync();
 
             using var cmdUpdate2 = conn.CreateCommand();
             cmdUpdate2.Transaction = tx;
-            cmdUpdate2.CommandText = "UPDATE Notes SET DisplayOrder = @NewOrder WHERE Id = @Id";
+            cmdUpdate2.CommandText = $"UPDATE {_table} SET DisplayOrder = @NewOrder WHERE Id = @Id";
             cmdUpdate2.Parameters.AddWithValue("@NewOrder", currentOrder);
             cmdUpdate2.Parameters.AddWithValue("@Id", lowerId);
             await cmdUpdate2.ExecuteNonQueryAsync();
@@ -309,4 +299,41 @@ public class NoteRepositoryAdoNet : INoteRepository
             return false;
         }
     }
+
+    private static void AddModelParameters(SqlCommand cmd, Note model)
+    {
+        cmd.Parameters.AddWithValue("@Id", (object?)model.Id ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Active", (object?)model.Active ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Created", (object?)model.Created ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@CreatedBy", (object?)model.CreatedBy ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Name", (object?)model.Name ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Category", (object?)model.Category ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@DisplayOrder", (object?)model.DisplayOrder ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@FileName", (object?)model.FileName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@FileSize", (object?)model.FileSize ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@DownCount", (object?)model.DownCount ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@ParentId", (object?)model.ParentId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@ParentKey", (object?)model.ParentKey ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Title", (object?)model.Title ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Content", (object?)model.Content ?? DBNull.Value);
+    }
+
+    private static Note ReadNote(SqlDataReader reader) => new()
+    {
+        Id = reader.GetInt64(0),
+        Active = reader.IsDBNull(1) ? null : reader.GetBoolean(1),
+        Created = reader.GetDateTimeOffset(2),
+        CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
+        Name = reader.IsDBNull(4) ? null : reader.GetString(4),
+        Category = reader.IsDBNull(5) ? null : reader.GetString(5),
+        IsDeleted = reader.GetBoolean(6),
+        DisplayOrder = reader.GetInt32(7),
+        FileName = reader.IsDBNull(8) ? null : reader.GetString(8),
+        FileSize = reader.IsDBNull(9) ? null : reader.GetInt32(9),
+        DownCount = reader.IsDBNull(10) ? null : reader.GetInt32(10),
+        ParentId = reader.IsDBNull(11) ? null : reader.GetInt64(11),
+        ParentKey = reader.IsDBNull(12) ? null : reader.GetString(12),
+        Title = reader.IsDBNull(13) ? null : reader.GetString(13),
+        Content = reader.IsDBNull(14) ? null : reader.GetString(14),
+    };
 }

@@ -1,6 +1,8 @@
-﻿using Azunt.Models.Enums;
+using Azunt.Models.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace Azunt.NoteManagement;
@@ -23,6 +25,9 @@ public static class NoteServicesRegistrationExtensions
         RepositoryMode mode = Azunt.Models.Enums.RepositoryMode.EfCore,
         ServiceLifetime dbContextLifetime = ServiceLifetime.Transient)
     {
+        services.TryAddSingleton<NoteManagementOptions>(provider =>
+            NoteManagementOptions.FromConfiguration(provider.GetService<IConfiguration>()).Snapshot());
+
         switch (mode)
         {
             case RepositoryMode.EfCore:
@@ -31,8 +36,12 @@ public static class NoteServicesRegistrationExtensions
                     options => options.UseSqlServer(connectionString),
                     dbContextLifetime);
 
-                services.AddTransient<INoteRepository, NoteRepository>();
-                services.AddTransient<NoteDbContextFactory>();
+                services.AddTransient<INoteRepository>(provider => new NoteRepository(
+                    provider.GetRequiredService<NoteDbContextFactory>(),
+                    provider.GetRequiredService<ILoggerFactory>(), connectionString));
+                services.AddTransient(provider => new NoteDbContextFactory(
+                    provider.GetService<IConfiguration>(),
+                    provider.GetRequiredService<NoteManagementOptions>()));
                 break;
 
             case RepositoryMode.Dapper:
@@ -40,7 +49,8 @@ public static class NoteServicesRegistrationExtensions
                 services.AddTransient<INoteRepository>(provider =>
                     new NoteRepositoryDapper(
                         connectionString,
-                        provider.GetRequiredService<ILoggerFactory>()));
+                        provider.GetRequiredService<ILoggerFactory>(),
+                        provider.GetRequiredService<NoteManagementOptions>()));
                 break;
 
             case RepositoryMode.AdoNet:
@@ -48,7 +58,8 @@ public static class NoteServicesRegistrationExtensions
                 services.AddTransient<INoteRepository>(provider =>
                     new NoteRepositoryAdoNet(
                         connectionString,
-                        provider.GetRequiredService<ILoggerFactory>()));
+                        provider.GetRequiredService<ILoggerFactory>(),
+                        provider.GetRequiredService<NoteManagementOptions>()));
                 break;
 
             default:

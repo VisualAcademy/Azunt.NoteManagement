@@ -1,4 +1,4 @@
-﻿using Azunt.Models.Common;
+using Azunt.Models.Common;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
@@ -8,10 +8,15 @@ namespace Azunt.NoteManagement;
 public class NoteRepositoryDapper : INoteRepository
 {
     private readonly string _connectionString;
+    private readonly string _table;
     private readonly ILogger<NoteRepositoryDapper> _logger;
 
     public NoteRepositoryDapper(string connectionString, ILoggerFactory loggerFactory)
+        : this(connectionString, loggerFactory, new NoteManagementOptions()) { }
+
+    public NoteRepositoryDapper(string connectionString, ILoggerFactory loggerFactory, NoteManagementOptions options)
     {
+        _table = options.QualifiedTableName;
         _connectionString = connectionString;
         _logger = loggerFactory.CreateLogger<NoteRepositoryDapper>();
     }
@@ -20,23 +25,28 @@ public class NoteRepositoryDapper : INoteRepository
 
     public async Task<Note> AddAsync(Note model)
     {
-        const string sql = @"
-            INSERT INTO Notes (Active, Created, CreatedBy, Name, Category, IsDeleted)
-            OUTPUT INSERTED.Id
-            VALUES (@Active, @Created, @CreatedBy, @Name, @Category, 0)";
+        string sql = $@"
+            INSERT INTO {_table} (Active, Created, CreatedBy, Name, Category, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content, IsDeleted, DisplayOrder)
+            OUTPUT INSERTED.Id, INSERTED.DisplayOrder
+            SELECT @Active, @Created, @CreatedBy, @Name, @Category, @FileName, @FileSize, @DownCount, @ParentId, @ParentKey, @Title, @Content, 0, ISNULL(MAX(DisplayOrder), 0) + 1
+            FROM {_table} WHERE IsDeleted = 0";
 
         model.Created = DateTimeOffset.UtcNow;
+        model.Active ??= true;
+        model.IsDeleted = false;
 
         using var conn = GetConnection();
-        model.Id = await conn.ExecuteScalarAsync<long>(sql, model);
+        var inserted = await conn.QuerySingleAsync<(long Id, int DisplayOrder)>(sql, model);
+        model.Id = inserted.Id;
+        model.DisplayOrder = inserted.DisplayOrder;
         return model;
     }
 
     public async Task<IEnumerable<Note>> GetAllAsync()
     {
-        const string sql = @"
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Notes
+        string sql = $@"
+            SELECT Id, Active, Created, CreatedBy, Name, Category, IsDeleted, DisplayOrder, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content
+            FROM {_table}
             WHERE IsDeleted = 0
             ORDER BY DisplayOrder";
 
@@ -46,9 +56,9 @@ public class NoteRepositoryDapper : INoteRepository
 
     public async Task<Note> GetByIdAsync(long id)
     {
-        const string sql = @"
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Notes
+        string sql = $@"
+            SELECT Id, Active, Created, CreatedBy, Name, Category, IsDeleted, DisplayOrder, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content
+            FROM {_table}
             WHERE Id = @Id AND IsDeleted = 0";
 
         using var conn = GetConnection();
@@ -57,22 +67,33 @@ public class NoteRepositoryDapper : INoteRepository
 
     public async Task<bool> UpdateAsync(Note model)
     {
-        const string sql = @"
-            UPDATE Notes SET
+        string sql = $@"
+            UPDATE {_table} SET
                 Active = @Active,
+                Created = @Created,
+                CreatedBy = @CreatedBy,
                 Name = @Name,
-                Category = @Category
+                Category = @Category,
+                DisplayOrder = @DisplayOrder,
+                FileName = @FileName,
+                FileSize = @FileSize,
+                DownCount = @DownCount,
+                ParentId = @ParentId,
+                ParentKey = @ParentKey,
+                Title = @Title,
+                Content = @Content
             WHERE Id = @Id AND IsDeleted = 0";
 
         using var conn = GetConnection();
+        model.Active ??= true;
         var affected = await conn.ExecuteAsync(sql, model);
         return affected > 0;
     }
 
     public async Task<bool> DeleteAsync(long id)
     {
-        const string sql = @"
-            UPDATE Notes SET IsDeleted = 1
+        string sql = $@"
+            UPDATE {_table} SET IsDeleted = 1
             WHERE Id = @Id AND IsDeleted = 0";
 
         using var conn = GetConnection();
@@ -118,12 +139,11 @@ public class NoteRepositoryDapper : INoteRepository
             _ => "ORDER BY DisplayOrder"
         };
 
-        const string countSql = "SELECT COUNT(*) FROM Notes WHERE " + "{0}";
-        string countCommand = string.Format(countSql, where);
+        string countCommand = $"SELECT COUNT(*) FROM {_table} WHERE {where}";
 
         string dataSql = $@"
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Notes
+            SELECT Id, Active, Created, CreatedBy, Name, Category, IsDeleted, DisplayOrder, FileName, FileSize, DownCount, ParentId, ParentKey, Title, Content
+            FROM {_table}
             WHERE {where}
             {orderBy}
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY";
@@ -141,13 +161,13 @@ public class NoteRepositoryDapper : INoteRepository
 
     public async Task<bool> MoveUpAsync(long id)
     {
-        const string getCurrent = "SELECT Id, DisplayOrder FROM Notes WHERE Id = @Id AND IsDeleted = 0";
-        const string getUpper = @"
+        string getCurrent = $"SELECT Id, DisplayOrder FROM {_table} WHERE Id = @Id AND IsDeleted = 0";
+        string getUpper = $@"
             SELECT TOP 1 Id, DisplayOrder
-            FROM Notes
+            FROM {_table}
             WHERE DisplayOrder < @DisplayOrder AND IsDeleted = 0
             ORDER BY DisplayOrder DESC";
-        const string update = "UPDATE Notes SET DisplayOrder = @DisplayOrder WHERE Id = @Id";
+        string update = $"UPDATE {_table} SET DisplayOrder = @DisplayOrder WHERE Id = @Id";
 
         using var conn = GetConnection();
         await conn.OpenAsync();
@@ -175,13 +195,13 @@ public class NoteRepositoryDapper : INoteRepository
 
     public async Task<bool> MoveDownAsync(long id)
     {
-        const string getCurrent = "SELECT Id, DisplayOrder FROM Notes WHERE Id = @Id AND IsDeleted = 0";
-        const string getLower = @"
+        string getCurrent = $"SELECT Id, DisplayOrder FROM {_table} WHERE Id = @Id AND IsDeleted = 0";
+        string getLower = $@"
             SELECT TOP 1 Id, DisplayOrder
-            FROM Notes
+            FROM {_table}
             WHERE DisplayOrder > @DisplayOrder AND IsDeleted = 0
             ORDER BY DisplayOrder ASC";
-        const string update = "UPDATE Notes SET DisplayOrder = @DisplayOrder WHERE Id = @Id";
+        string update = $"UPDATE {_table} SET DisplayOrder = @DisplayOrder WHERE Id = @Id";
 
         using var conn = GetConnection();
         await conn.OpenAsync();
